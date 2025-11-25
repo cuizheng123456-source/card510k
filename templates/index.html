@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>510K 豪华版</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+        /* 全局重置与背景 */
+        body { 
+            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; 
+            background: radial-gradient(circle at center, #1e5128 0%, #0d2b16 100%);
+            color: white; margin: 0; padding: 0; overflow: hidden; height: 100vh;
+            user-select: none; -webkit-user-select: none;
+        }
+
+        /* 大厅 */
+        #lobby { 
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.6); padding: 40px; border-radius: 20px; text-align: center;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3); backdrop-filter: blur(5px); z-index: 999;
+        }
+        .btn-main {
+            background: linear-gradient(to bottom, #f1c40f, #f39c12);
+            border: none; padding: 15px 40px; font-size: 20px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+            border-radius: 30px; cursor: pointer; box-shadow: 0 5px 0 #d35400; transition: all 0.1s;
+        }
+        .btn-main:active { transform: translateY(4px); box-shadow: 0 1px 0 #d35400; }
+
+        /* 游戏桌面布局 */
+        #game-area { display: none; width: 100%; height: 100%; position: relative; }
+
+        /* 顶部信息栏 */
+        .top-bar {
+            position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.4); padding: 8px 20px; border-radius: 20px;
+            font-size: 14px; display: flex; gap: 20px; align-items: center; z-index: 10;
+        }
+        .points-badge { color: #f1c40f; font-weight: bold; font-size: 18px; }
+
+        /* 玩家座位 */
+        .player-seat { position: absolute; width: 80px; text-align: center; transition: all 0.3s; z-index: 20; }
+        .avatar {
+            width: 50px; height: 50px; background: #34495e; border-radius: 50%; margin: 0 auto;
+            border: 3px solid #fff; display: flex; align-items: center; justify-content: center;
+            font-size: 20px; position: relative; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+        }
+        .seat-name { font-size: 12px; margin-top: 5px; text-shadow: 0 1px 2px rgba(0,0,0,0.5); }
+        .seat-info { font-size: 10px; color: #ecf0f1; background: rgba(0,0,0,0.5); padding: 2px 6px; border-radius: 10px; display: inline-block; margin-top: 2px; }
+        
+        /* 积分器 */
+        .score-badge {
+            background: linear-gradient(to right, #e74c3c, #c0392b);
+            color: white; font-size: 11px; padding: 2px 8px; border-radius: 8px;
+            margin-top: 4px; display: inline-block; box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+            border: 1px solid rgba(255,255,255,0.3);
+        }
+
+        .player-seat.active .avatar { border-color: #f1c40f; box-shadow: 0 0 15px #f1c40f; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.1); } 100% { transform: scale(1); } }
+
+        /* 座位位置 */
+        #seat-top { top: 20px; left: 50%; transform: translateX(-50%); }
+        #seat-left { top: 40%; left: 10px; }
+        #seat-right { top: 40%; right: 10px; }
+        /* 自己的座位 */
+        #seat-me { bottom: 140px; left: 20px; text-align: left; display: block; }
+        #seat-me .avatar { display: none; } 
+        #seat-me .seat-name { font-size: 14px; font-weight: bold; }
+
+        /* --- 出牌区域 (已调整位置) --- */
+        .played-cards-area {
+            position: absolute;
+            height: 90px; display: flex; justify-content: center; align-items: center;
+            pointer-events: none; z-index: 15;
+        }
+        /* 上家出牌位置下移，避免遮挡头像 */
+        #played-top { top: 170px; left: 50%; transform: translateX(-50%); }
+        
+        /* 左右两家稍微往中间靠，避免遮挡 */
+        #played-left { top: 42%; left: 120px; transform: translateY(-50%); }
+        #played-right { top: 42%; right: 120px; transform: translateY(-50%); }
+        
+        #played-me { bottom: 160px; left: 50%; transform: translateX(-50%); }
+
+        /* 卡牌样式 */
+        .card {
+            width: 60px; height: 84px; background: white; border-radius: 6px;
+            position: relative; display: inline-block; 
+            margin: 0 -10px; 
+            box-shadow: -2px 2px 5px rgba(0,0,0,0.2); 
+            transition: transform 0.2s, margin 0.2s; 
+            cursor: pointer; font-family: 'Georgia', serif; border: 1px solid #bdc3c7; vertical-align: bottom;
+        }
+        .card:hover { transform: translateY(-10px); z-index: 50; margin: 0 -5px; }
+        .card.selected { transform: translateY(-25px); border-color: #3498db; box-shadow: 0 0 15px #3498db; z-index: 100; }
+        
+        .card.on-table {
+            transform: scale(0.9); margin: 0 -15px; cursor: default; box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+        }
+
+        .card-top-left { position: absolute; top: 2px; left: 4px; font-size: 14px; text-align: center; line-height: 1; }
+        .card-center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 28px; }
+        .card-suit-small { font-size: 12px; display: block; }
+        
+        .red { color: #c0392b; }
+        .black { color: #2c3e50; }
+
+        #my-hand-area {
+            position: absolute; bottom: 20px; left: 0; right: 0;
+            text-align: center; padding-bottom: 10px;
+            display: flex; justify-content: center; padding-left: 30px; z-index: 100;
+        }
+
+        .controls {
+            position: absolute; bottom: 130px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 20px; z-index: 200;
+        }
+        .btn-action {
+            padding: 10px 30px; border-radius: 20px; border: none; font-weight: bold; cursor: pointer;
+            box-shadow: 0 3px 6px rgba(0,0,0,0.3);
+        }
+        .btn-play { background: #f39c12; color: white; }
+        .btn-pass { background: #95a5a6; color: white; }
+
+        #modal-overlay {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8); z-index: 1000;
+        }
+        #result-modal {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: white; color: #333; width: 80%; max-width: 400px;
+            border-radius: 15px; padding: 20px; text-align: center;
+        }
+        .result-row { 
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 12px 0; border-bottom: 1px solid #eee; font-size: 14px;
+        }
+        .rank-tag {
+            display: inline-block; width: 50px; font-weight: bold; color: #e67e22;
+        }
+        
+        #msg-box {
+            position: fixed; top: 15%; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.7); color: white; padding: 10px 20px;
+            border-radius: 20px; display: none; z-index: 999; pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="lobby">
+        <h1 style="font-size: 40px; margin-bottom: 10px;">♠ 510K ♦</h1>
+        <div style="color: #bdc3c7; margin-bottom: 30px;">豪华联机版</div>
+        <div id="room-status" style="margin-bottom: 20px;">正在连接...</div>
+        <button id="btn-start" class="btn-main" onclick="startGame()" style="display:none;">开始游戏</button>
+        <div id="wait-msg" style="font-size: 12px; color: #aaa; display:none;">等待房主开始...</div>
+    </div>
+
+    <div id="game-area">
+        <div class="top-bar">
+            <span>桌面分: <span id="table-points" class="points-badge">0</span></span>
+            <span id="room-info-text" style="font-size:10px; color:#ccc;"></span>
+        </div>
+
+        <!-- 上家 -->
+        <div id="seat-top" class="player-seat">
+            <div class="avatar">👤</div>
+            <div class="seat-name" id="name-top">Player</div>
+            <div class="seat-info" id="info-top">13张</div>
+            <div class="score-badge" id="score-top">0分</div>
+        </div>
+        
+        <!-- 左家 -->
+        <div id="seat-left" class="player-seat">
+            <div class="avatar">👤</div>
+            <div class="seat-name" id="name-left">Player</div>
+            <div class="seat-info" id="info-left">13张</div>
+            <div class="score-badge" id="score-left">0分</div>
+        </div>
+        
+        <!-- 右家 -->
+        <div id="seat-right" class="player-seat">
+            <div class="avatar">👤</div>
+            <div class="seat-name" id="name-right">Player</div>
+            <div class="seat-info" id="info-right">13张</div>
+            <div class="score-badge" id="score-right">0分</div>
+        </div>
+
+        <!-- 自己 -->
+        <div id="seat-me" class="player-seat">
+            <div class="seat-name" id="name-me">我</div>
+            <div class="score-badge" id="score-me">0分</div>
+        </div>
+
+        <!-- 四个出牌区域 -->
+        <div id="played-top" class="played-cards-area"></div>
+        <div id="played-left" class="played-cards-area"></div>
+        <div id="played-right" class="played-cards-area"></div>
+        <div id="played-me" class="played-cards-area"></div>
+
+        <div class="controls" id="controls">
+            <button class="btn-action btn-play" onclick="playCards()">出牌</button>
+            <button class="btn-action btn-pass" onclick="passTurn()">不要</button>
+        </div>
+
+        <div id="my-hand-area"></div>
+    </div>
+
+    <div id="modal-overlay">
+        <div id="result-modal">
+            <h2 style="margin-top:0;">本局战报</h2>
+            <div id="result-list" style="text-align: left;"></div>
+            <br>
+            <button id="btn-next-round" class="btn-main" onclick="nextRound()" style="display:none; font-size:16px; padding: 10px 30px;">下一局</button>
+            <div id="wait-next" style="color:#999; font-size:12px; display:none;">等待房主开启下一局...</div>
+        </div>
+    </div>
+
+    <div id="msg-box">提示信息</div>
+
+    <script>
+        const socket = io();
+        let selectedUids = new Set();
+        let isHost = false;
+
+        function createCardHtml(card, isSelected, isOnTable=false) {
+            const isRed = card.color_type === 'red';
+            const colorClass = isRed ? 'red' : 'black';
+            
+            let displayRank = card.rank;
+            let displaySuit = card.suit;
+            
+            if(card.rank === 'SJ') {
+                displayRank = '小王';
+                displaySuit = '🤡';
+            } else if(card.rank === 'BJ') {
+                displayRank = '大王';
+                displaySuit = '🤡';
+            }
+
+            if (isOnTable) {
+                return `
+                    <div class="card ${colorClass} on-table">
+                        <div class="card-top-left">
+                            <div>${card.rank}</div>
+                            <div class="card-suit-small">${displaySuit}</div>
+                        </div>
+                        <div class="card-center">${displaySuit}</div>
+                    </div>
+                `;
+            }
+
+            const selClass = isSelected ? 'selected' : '';
+            return `
+                <div class="card ${colorClass} ${selClass}" onclick="toggleCard(${card.uid}, this)">
+                    <div class="card-top-left">
+                        <div>${card.rank}</div>
+                        <div class="card-suit-small">${displaySuit}</div>
+                    </div>
+                    <div class="card-center">${displaySuit}</div>
+                </div>
+            `;
+        }
+
+        socket.on('room_info', (data) => {
+            if (data.is_playing) {
+                document.getElementById('room-status').innerText = "游戏进行中...";
+                return;
+            }
+            document.getElementById('room-status').innerText = `当前人数: ${data.count} / 4`;
+            document.getElementById('btn-start').style.display = 'inline-block';
+            document.getElementById('wait-msg').style.display = 'block';
+        });
+
+        function startGame() { socket.emit('start_game'); }
+        function nextRound() { socket.emit('next_round'); }
+
+        socket.on('game_state', (data) => {
+            document.getElementById('lobby').style.display = 'none';
+            document.getElementById('game-area').style.display = 'block';
+            document.getElementById('modal-overlay').style.display = 'none';
+            
+            document.getElementById('table-points').innerText = data.table_points;
+            
+            const myIdx = data.my_index;
+            isHost = (myIdx === 0);
+
+            data.others.forEach(p => {
+                let rel = (p.index - myIdx + 4) % 4;
+                let posName = '';
+                if (rel === 1) posName = 'right';
+                if (rel === 2) posName = 'top';
+                if (rel === 3) posName = 'left';
+                
+                if (posName) {
+                    const seat = document.getElementById(`seat-${posName}`);
+                    document.getElementById(`name-${posName}`).innerText = p.name;
+                    document.getElementById(`score-${posName}`).innerText = p.score + "分";
+                    
+                    const infoDiv = document.getElementById(`info-${posName}`);
+                    if (p.finished) {
+                        infoDiv.innerText = "🏆 完成";
+                        infoDiv.style.background = "#f1c40f";
+                        infoDiv.style.color = "#333";
+                    } else {
+                        infoDiv.innerText = `${p.count} 张`;
+                        infoDiv.style.background = "rgba(0,0,0,0.5)";
+                        infoDiv.style.color = "#fff";
+                    }
+                    
+                    if (p.index === data.turn) seat.classList.add('active');
+                    else seat.classList.remove('active');
+                }
+            });
+
+            if (data.my_score !== undefined) {
+                 document.getElementById('score-me').innerText = data.my_score + "分";
+            }
+
+            const handDiv = document.getElementById('my-hand-area');
+            handDiv.innerHTML = data.hand.map(c => createCardHtml(c, selectedUids.has(c.uid), false)).join('');
+            
+            if (data.turn === myIdx) {
+                document.getElementById('controls').style.display = 'flex';
+            } else {
+                document.getElementById('controls').style.display = 'none';
+            }
+
+            ['top', 'left', 'right', 'me'].forEach(pos => document.getElementById(`played-${pos}`).innerHTML = '');
+            
+            if (data.played_cards) {
+                for (const [pIdxStr, cards] of Object.entries(data.played_cards)) {
+                    const pIdx = parseInt(pIdxStr, 10);
+                    let rel = (pIdx - myIdx + 4) % 4;
+                    let posName = '';
+                    if (rel === 0) posName = 'me';
+                    if (rel === 1) posName = 'right';
+                    if (rel === 2) posName = 'top';
+                    if (rel === 3) posName = 'left';
+                    
+                    if (posName) {
+                        const container = document.getElementById(`played-${posName}`);
+                        container.innerHTML = cards.map(c => createCardHtml(c, false, true)).join('');
+                    }
+                }
+            }
+        });
+
+        socket.on('round_over', (data) => {
+            const modal = document.getElementById('modal-overlay');
+            const list = document.getElementById('result-list');
+            const btnNext = document.getElementById('btn-next-round');
+            const waitTxt = document.getElementById('wait-next');
+            
+            let html = '';
+            data.results.forEach(r => {
+                html += `
+                    <div class="result-row">
+                        <span class="rank-tag">${r.rank_str}</span>
+                        <span style="flex:1; text-align:left; padding-left:10px;">${r.name}</span>
+                        <span style="color:#e74c3c; font-weight:bold;">+${r.round_score}分</span>
+                    </div>
+                `;
+            });
+            list.innerHTML = html;
+            modal.style.display = 'block';
+
+            if (isHost) {
+                btnNext.style.display = 'inline-block';
+                waitTxt.style.display = 'none';
+            } else {
+                btnNext.style.display = 'none';
+                waitTxt.style.display = 'block';
+            }
+        });
+
+        socket.on('message', (data) => {
+            const box = document.getElementById('msg-box');
+            box.innerText = data.msg;
+            box.style.display = 'block';
+            setTimeout(() => box.style.display = 'none', 2000);
+        });
+
+        function toggleCard(uid, div) {
+            if (selectedUids.has(uid)) {
+                selectedUids.delete(uid);
+                div.classList.remove('selected');
+            } else {
+                selectedUids.add(uid);
+                div.classList.add('selected');
+            }
+        }
+
+        function playCards() {
+            if (selectedUids.size === 0) return;
+            socket.emit('play_cards', { cards: Array.from(selectedUids) });
+            selectedUids.clear();
+        }
+
+        function passTurn() {
+            socket.emit('pass_turn');
+            selectedUids.clear();
+        }
+    </script>
+</body>
+</html>
